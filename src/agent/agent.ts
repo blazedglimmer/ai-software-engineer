@@ -1,5 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
+
 import { StateStore } from '../persistence/state-store.js';
+import { MemoryStore } from '../memory/memory-store.js';
 
 import { toolDeclarations } from '../tools/registry.js';
 import { toolRegistry } from '../tools/index.js';
@@ -14,6 +16,8 @@ export class Agent {
 
   private readonly stateStore: StateStore;
 
+  private readonly memoryStore: MemoryStore;
+
   private readonly toolExecutor: ToolExecutor;
 
   constructor({
@@ -21,11 +25,13 @@ export class Agent {
     model,
     maxIterations = 5,
     stateStore,
+    memoryStore,
   }: {
     apiKey: string;
     model: string;
     maxIterations?: number;
     stateStore: StateStore;
+    memoryStore: MemoryStore;
   }) {
     this.ai = new GoogleGenAI({
       apiKey,
@@ -37,10 +43,30 @@ export class Agent {
 
     this.stateStore = stateStore;
 
+    this.memoryStore = memoryStore;
+
     this.toolExecutor = new ToolExecutor(toolRegistry);
   }
 
   async run(runId: string, userMessage: string): Promise<string | undefined> {
+    const memories = this.memoryStore.getAll();
+
+    const memoryContext =
+      memories.length > 0
+        ? `
+          Relevant memories:
+
+          ${memories.map(memory => `- ${memory.content}`).join('\n')}
+          `
+        : '';
+
+    const initialMessage = `
+    ${memoryContext}
+    
+    Current task: 
+    ${userMessage}
+    `;
+
     let state = this.stateStore.load(runId);
 
     if (!state) {
@@ -50,7 +76,7 @@ export class Agent {
         contents: [
           {
             role: 'user',
-            parts: [{ text: userMessage }],
+            parts: [{ text: initialMessage }],
           },
         ],
 
