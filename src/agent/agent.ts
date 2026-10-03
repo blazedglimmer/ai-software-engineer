@@ -8,6 +8,7 @@ import { toolRegistry } from '../tools/index.js';
 import { ToolExecutor } from '../tools/tool-executor.js';
 
 import { Planner } from '../planner/planner.js';
+import { withRetry } from '../utils/retry.js';
 
 export class Agent {
   private readonly ai: GoogleGenAI;
@@ -108,17 +109,19 @@ ${userMessage}
 
       console.log(`\n--- Agent iteration ${state.iteration} ---`);
 
-      const response = await this.ai.models.generateContent({
-        model: this.model,
-        contents: state.contents,
-        config: {
-          tools: [
-            {
-              functionDeclarations: toolDeclarations,
-            },
-          ],
-        },
-      });
+      const response = await withRetry(() =>
+        this.ai.models.generateContent({
+          model: this.model,
+          contents: state.contents,
+          config: {
+            tools: [
+              {
+                functionDeclarations: toolDeclarations,
+              },
+            ],
+          },
+        })
+      );
 
       const { functionCalls } = response;
 
