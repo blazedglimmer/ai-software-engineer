@@ -7,6 +7,8 @@ import { toolDeclarations } from '../tools/registry.js';
 import { toolRegistry } from '../tools/index.js';
 import { ToolExecutor } from '../tools/tool-executor.js';
 
+import { Planner } from '../planner/planner.js';
+
 export class Agent {
   private readonly ai: GoogleGenAI;
 
@@ -19,6 +21,8 @@ export class Agent {
   private readonly memoryStore: MemoryStore;
 
   private readonly toolExecutor: ToolExecutor;
+
+  private readonly planner: Planner;
 
   constructor({
     apiKey,
@@ -37,6 +41,11 @@ export class Agent {
       apiKey,
     });
 
+    this.planner = new Planner({
+      apiKey,
+      model,
+    });
+
     this.model = model;
 
     this.maxIterations = maxIterations;
@@ -48,28 +57,30 @@ export class Agent {
     this.toolExecutor = new ToolExecutor(toolRegistry);
   }
 
-  async run(runId: string, userMessage: string): Promise<string | undefined> {
-    const memories = this.memoryStore.getAll();
-
-    const memoryContext =
-      memories.length > 0
-        ? `
-          Relevant memories:
-
-          ${memories.map(memory => `- ${memory.content}`).join('\n')}
-          `
-        : '';
-
-    const initialMessage = `
-    ${memoryContext}
-    
-    Current task: 
-    ${userMessage}
-    `;
-
+  async run(runId: string, userMessage: string): Promise<string> {
     let state = this.stateStore.load(runId);
 
     if (!state) {
+      const memories = this.memoryStore.getAll();
+
+      const memoryContext =
+        memories.length > 0
+          ? `
+Relevant memories:
+
+${memories.map(memory => `- ${memory.content}`).join('\n')}
+`
+          : '';
+
+      const initialMessage = `
+${memoryContext}
+
+Current task:
+${userMessage}
+`;
+
+      const plan = await this.planner.createPlan(userMessage);
+
       state = {
         userMessage,
 
@@ -85,14 +96,15 @@ export class Agent {
         toolExecutions: [],
 
         status: 'running',
+
+        plan,
       };
 
       this.stateStore.save(runId, state);
     }
+
     while (state.iteration < this.maxIterations) {
       state.iteration++;
-
-      this.stateStore.save(runId, state);
 
       console.log(`\n--- Agent iteration ${state.iteration} ---`);
 
@@ -107,18 +119,9 @@ export class Agent {
           ],
         },
       });
-      // console.dir(response, {
-      //   depth: null,
-      // });
 
       const { functionCalls } = response;
 
-      // console.dir(
-      //   { 'Function calls': functionCalls },
-      //   {
-      //     depth: null,
-      //   }
-      // );
       if (!functionCalls || functionCalls.length === 0) {
         state.status = 'completed';
 
@@ -130,34 +133,46 @@ export class Agent {
       }
 
       const modelContent = response.candidates?.[0]?.content;
+
       if (!modelContent) {
-        throw new Error(
-          'Gemini returned function calls without model content.'
-        );
+        state.status = 'failed';
+
+        state.error = 'Gemini returned function calls without model content.';
+
+        this.stateStore.save(runId, state);
+
+        throw new Error(state.error);
       }
+
       state.contents.push(modelContent);
 
       const functionResponseParts = [];
 
       for (const functionCall of functionCalls) {
         const functionName = functionCall.name;
+
         if (!functionName) {
           console.log('Function call without a name.');
+
           continue;
         }
+
+        console.log(`Calling tool: ${functionName}`);
+
+        console.log('Arguments:', functionCall.args);
 
         const result = await this.toolExecutor.execute(
           functionName,
           functionCall.args ?? {}
         );
 
+        console.log('Result:', result);
+
         state.toolExecutions.push({
           toolName: functionName,
           args: functionCall.args ?? {},
           result,
         });
-
-        this.stateStore.save(runId, state);
 
         functionResponseParts.push({
           functionResponse: {
@@ -173,12 +188,15 @@ export class Agent {
         role: 'user',
         parts: functionResponseParts,
       });
-      // console.log('\nAgent State:', JSON.stringify(state, null, 2));
+
+      this.stateStore.save(runId, state);
     }
 
     state.status = 'failed';
 
     state.error = `Agent stopped after ${this.maxIterations} iterations.`;
+
+    this.stateStore.save(runId, state);
 
     throw new Error(state.error);
   }

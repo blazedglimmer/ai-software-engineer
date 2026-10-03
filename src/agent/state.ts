@@ -6,6 +6,12 @@ export type ToolExecution = {
   result: unknown;
 };
 
+export type PlanStep = {
+  id: string;
+  description: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed';
+};
+
 export type AgentState = {
   userMessage: string;
 
@@ -14,6 +20,8 @@ export type AgentState = {
   iteration: number;
 
   toolExecutions: ToolExecution[];
+
+  plan: PlanStep[];
 
   status: 'running' | 'completed' | 'failed';
 
