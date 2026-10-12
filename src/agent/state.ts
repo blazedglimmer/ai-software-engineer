@@ -23,6 +23,8 @@ export type AgentState = {
 
   plan: PlanStep[];
 
+  currentStepId?: string;
+
   status: 'running' | 'completed' | 'failed';
 
   finalAnswer?: string;
